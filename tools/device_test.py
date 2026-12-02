@@ -127,6 +127,9 @@ def main() -> int:
         build_command.add_argument("--release", action="store_true", help="Build and install the signed, optimized Release APK")
         build_command.add_argument("--native", action="store_true", help="Use the exact built native tap; require out/native-tap/manifest.json")
         build_command.add_argument("--native-trial", action="store_true", help="Explicit controlled trial of a quarantined native build; requires --native and an exact installed library hash")
+        if command == "reload":
+            build_command.add_argument("--apk", type=Path, help="Install an already built APK")
+            build_command.add_argument("--probe-build", help="Exact PROBE_BUILD marker of the prebuilt APK")
     capture = sub.add_parser("capture", help="Capture fresh module logcat while user plays then pauses")
     capture.add_argument("--seconds", type=int, default=40)
     capture.add_argument("--output", type=Path, default=ROOT / "out" / "capture.log")
@@ -140,7 +143,15 @@ def main() -> int:
         return 0 if report["result"] == "candidate" else 2
     device = Device(args.serial, args.sdk)
     if args.command in ("install", "reload"):
-        build = "probe-" + uuid.uuid4().hex
+        prebuilt = args.apk if args.command == "reload" else None
+        probe_build = args.probe_build if args.command == "reload" else None
+        if (prebuilt is None) != (probe_build is None):
+            parser.error("--apk and --probe-build must be provided together")
+        if prebuilt is not None and (args.release or args.native or args.native_trial):
+            parser.error("--apk cannot be combined with --release, --native or --native-trial")
+        if probe_build is not None and not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z_.:-]{0,127}", probe_build):
+            parser.error("Invalid --probe-build marker")
+        build = probe_build or "probe-" + uuid.uuid4().hex
         before = identity = None
         if args.command == "reload":
             identity = device.identity()
@@ -158,15 +169,19 @@ def main() -> int:
             if installed_hash != native_manifest["library_sha256"]:
                 raise RuntimeError("Installed native library differs from the local build; APK not installed")
             native_args = ["-PnativeCapture=true", "-PnativeTapBuild=" + native_manifest["source_sha256"]]
-        Device.run([str(ROOT / "gradlew"), task, f"-PprobeBuild={build}", *native_args,
-                    "-PdiagnosticProbe=" + str(args.diagnostic).lower(),
-                    "--console=plain"], cwd=ROOT, timeout=600)
-        apk = ROOT / f"app/build/outputs/apk/{variant}/app-{variant}.apk"
+        if prebuilt is None:
+            Device.run([str(ROOT / "gradlew"), task, f"-PprobeBuild={build}", *native_args,
+                        "-PdiagnosticProbe=" + str(args.diagnostic).lower(),
+                        "--console=plain"], cwd=ROOT, timeout=600)
+        apk = prebuilt or ROOT / f"app/build/outputs/apk/{variant}/app-{variant}.apk"
         if not apk.is_file():
-            raise RuntimeError(f"Installable APK missing: {apk}. Release requires complete signing credentials.")
-        print(device.adb_run("install", "-r", str(apk)), flush=True)
+            hint = " Release requires complete signing credentials." if prebuilt is None and args.release else ""
+            raise RuntimeError(f"Installable APK missing: {apk}.{hint}")
         output = ROOT / "out" / build
+        if prebuilt is not None:
+            output /= "reload-" + uuid.uuid4().hex
         output.mkdir(parents=True)
+        print(device.adb_run("install", "-r", str(apk)), flush=True)
         if args.command == "install":
             print(f"Installed {build}. Enable ONLY com.android.systemui in LSPosed. "
                   "Cold activation is separate from reload verification.")

@@ -64,7 +64,8 @@ public final class IslandSpectrumUi {
     private Context context;
     private boolean screenRegistered;
     private int[] coverColors = BuildConfig.NATIVE_CAPTURE ? AppleArtwork.fallback() : CoverColors.fallback();
-    private boolean originalColors, originalSeeded;
+    private String coverScheme = SpectrumPreferences.DEFAULT_COLOR_SCHEME;
+    private boolean originalSeeded;
     // Layout fallback for island modules drawn without host holders (for example a lyric module
     // that rebuilds the big island with the host resource IDs). Holder slots always take priority.
     private boolean compatibility = SpectrumPreferences.DEFAULT_COMPATIBILITY_MODE;
@@ -93,10 +94,11 @@ public final class IslandSpectrumUi {
         };
         engine = SpectrumCapture.create(reporter, main, sink);
         reporter.report("spectrum_backend type=" + (BuildConfig.NATIVE_CAPTURE ? "native" : "visualizer"), null);
-        palette = new ArtworkPalette(engine::execute, main, (colors, original) -> {
-            coverColors = colors;
-            originalColors = original;
-            for (Slot slot : slots.values()) slot.view.colors(colors, original);
+        palette = new ArtworkPalette(engine::execute, main, (colors, scheme) -> {
+            coverColors = BuildConfig.NATIVE_CAPTURE && colors.length == CoverColors.COUNT
+                    ? CoverColors.resample(colors, AppleArtwork.SIZE) : colors;
+            coverScheme = scheme;
+            for (Slot slot : slots.values()) slot.view.colors(coverColors, scheme);
         }, reporter);
     }
 
@@ -234,7 +236,7 @@ public final class IslandSpectrumUi {
                     }
                     demand();
                 }, reporter);
-        view.colors(coverColors, originalColors);
+        view.colors(coverColors, coverScheme);
         view.playing(isPlaying);
         view.silenced(silenced);
         container.addView(view, new FrameLayout.LayoutParams((FrameLayout.LayoutParams) original.getLayoutParams()));
@@ -351,7 +353,7 @@ public final class IslandSpectrumUi {
     }
 
     private void seedOriginalColors(Object holder) {
-        if (BuildConfig.NATIVE_CAPTURE || originalSeeded) return;
+        if (originalSeeded) return;
         try {
             Bundle bundle = (Bundle) holder.getClass().getMethod("getBitmapBundle").invoke(holder);
             Icon album = bundle == null ? null : bundle.getParcelable("miui_media_album_icon", Icon.class);

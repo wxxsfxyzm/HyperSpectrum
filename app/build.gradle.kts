@@ -55,6 +55,7 @@ val probeBuild = providers.gradleProperty("probeBuild")
 android {
     namespace = "io.github.wxxsfxyzm.hyperspectrum"
     compileSdk = 37
+    compileSdkMinor = 2
 
     buildFeatures {
         buildConfig = true

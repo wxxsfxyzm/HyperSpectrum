@@ -3,7 +3,6 @@
 
 package io.github.wxxsfxyzm.hyperspectrum.render;
 
-import io.github.wxxsfxyzm.hyperspectrum.BuildConfig;
 import io.github.wxxsfxyzm.hyperspectrum.audio.CaptureProbe;
 import io.github.wxxsfxyzm.hyperspectrum.config.SpectrumPreferences;
 
@@ -22,7 +21,7 @@ import java.util.function.Consumer;
 
 /** Decode privately on the shared worker, cache by pixels, reject obsolete artwork results. */
 final class ArtworkPalette {
-    interface Listener { void colors(int[] field, boolean original); }
+    interface Listener { void colors(int[] field, String scheme); }
     private final Consumer<Runnable> worker;
     private final Handler main;
     private final Listener listener;
@@ -55,36 +54,39 @@ final class ArtworkPalette {
         if (!force && Objects.equals(track, requestedTrack) && icon == requestedIcon) return;
         requestedTrack = track; requestedIcon = icon; requestedContext = context;
         String requestedScheme = scheme;
+        boolean original = SpectrumPreferences.ORIGINAL.equals(requestedScheme);
         long ticket = ++request;
         originalCover = null;
         worker.accept(() -> {
-            int[] colors = BuildConfig.NATIVE_CAPTURE ? AppleArtwork.fallback() : CoverColors.fallback();
+            int[] colors = original ? null : AppleArtwork.fallback();
             long hash = 0;
             Long hostHash = null;
             try {
                 if (icon != null) {
                     Drawable drawable = icon.loadDrawable(context);
                     if (drawable != null) {
-                        if (!BuildConfig.NATIVE_CAPTURE) hostHash = OriginalArtwork.fingerprint(drawable);
-                        Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
-                        Rect savedBounds = new Rect(drawable.getBounds());
-                        try {
-                            drawable.setBounds(0, 0, 48, 48);
-                            drawable.draw(new Canvas(bitmap));
-                            int[] pixels = new int[48 * 48];
-                            bitmap.getPixels(pixels, 0, 48, 0, 0, 48, 48);
-                            AppleArtwork.Analysis analysis = BuildConfig.NATIVE_CAPTURE ? analyzeArtwork(drawable) : null;
-                            hash = analysis == null ? CoverColors.fingerprint(pixels) : analysis.fingerprint();
-                            String cacheKey = Long.toHexString(hash) + ":" + (BuildConfig.NATIVE_CAPTURE
-                                    ? "mac_artwork_v2:" + Long.toHexString(CoverColors.fingerprint(pixels)) : requestedScheme);
-                            int[] cached = cache.get(cacheKey);
-                            if (cached == null) {
-                                cached = BuildConfig.NATIVE_CAPTURE ? AppleArtwork.field(pixels, analysis.treatment()) : SpectrumPreferences.HYPEROS.equals(requestedScheme)
-                                        ? CoverColors.hyperOsField(pixels) : CoverColors.field(pixels, 48, 48);
-                                cache.put(cacheKey, cached);
-                            }
-                            colors = cached;
-                        } finally { drawable.setBounds(savedBounds); bitmap.recycle(); }
+                        if (original) {
+                            hostHash = OriginalArtwork.fingerprint(drawable);
+                        } else {
+                            Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+                            Rect savedBounds = new Rect(drawable.getBounds());
+                            try {
+                                drawable.setBounds(0, 0, 48, 48);
+                                drawable.draw(new Canvas(bitmap));
+                                int[] pixels = new int[48 * 48];
+                                bitmap.getPixels(pixels, 0, 48, 0, 0, 48, 48);
+                                AppleArtwork.Analysis analysis = analyzeArtwork(drawable);
+                                long pixelHash = CoverColors.fingerprint(pixels);
+                                hash = analysis.fingerprint();
+                                String cacheKey = Long.toHexString(hash) + ":" + Long.toHexString(pixelHash);
+                                int[] cached = cache.get(cacheKey);
+                                if (cached == null) {
+                                    cached = AppleArtwork.field(pixels, analysis.treatment());
+                                    cache.put(cacheKey, cached);
+                                }
+                                colors = cached;
+                            } finally { drawable.setBounds(savedBounds); bitmap.recycle(); }
+                        }
                     }
                 }
             } catch (RuntimeException failure) { reporter.report("spectrum_palette_error", failure); }
@@ -92,15 +94,15 @@ final class ArtworkPalette {
             main.post(() -> {
                 if (closed || ticket != request) return;
                 originalCover = originalFingerprint;
-                if (!BuildConfig.NATIVE_CAPTURE && SpectrumPreferences.ORIGINAL.equals(requestedScheme)) {
+                if (original) {
                     int[] host = originalColors.get(originalCover);
-                    listener.colors(host == null ? CoverColors.gradient(0xffffffff, 0xffffffff) : host.clone(), true);
+                    listener.colors(host == null ? CoverColors.gradient(0xffffffff, 0xffffffff) : host.clone(), requestedScheme);
                     reporter.report("spectrum_original_match cover=" + originalCover + " available=" + (host != null), null);
                     return;
                 }
-                listener.colors(result.clone(), false);
-                reporter.report("spectrum_palette cover=" + Long.toHexString(fingerprint)
-                        + " field=" + (BuildConfig.NATIVE_CAPTURE ? "48x48 treatment=mac_artwork" : "12x12 sampling=4x4")
+                listener.colors(result.clone(), requestedScheme);
+                reporter.report("spectrum_palette scheme=" + requestedScheme + " cover=" + Long.toHexString(fingerprint)
+                        + " field=48x48 treatment=mac_artwork"
                         + " colors=" + CoverColors.distinct(result) + " mapping=full_spectrum", null);
             });
         });
@@ -141,17 +143,16 @@ final class ArtworkPalette {
     }
 
     void original(long cover, int top, int bottom) {
-        if (closed || BuildConfig.NATIVE_CAPTURE) return;
+        if (closed) return;
         int[] colors = CoverColors.gradient(top, bottom);
         originalColors.put(cover, colors);
-        if (!BuildConfig.NATIVE_CAPTURE && SpectrumPreferences.ORIGINAL.equals(scheme) && Objects.equals(originalCover, cover)) {
-            listener.colors(colors.clone(), true);
+        if (SpectrumPreferences.ORIGINAL.equals(scheme) && Objects.equals(originalCover, cover)) {
+            listener.colors(colors.clone(), SpectrumPreferences.ORIGINAL);
             reporter.report("spectrum_original_match cover=" + cover + " available=true", null);
         }
     }
 
     void scheme(String value) {
-        if (BuildConfig.NATIVE_CAPTURE) return;
         String next = SpectrumPreferences.colorScheme(value);
         if (scheme.equals(next)) return;
         scheme = next;

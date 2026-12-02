@@ -5,7 +5,11 @@ package io.github.wxxsfxyzm.hyperspectrum.settings
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.app.BroadcastOptions
+import android.content.Intent
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +17,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.libxposed.service.XposedService
+import io.github.wxxsfxyzm.hyperspectrum.BuildConfig
 import io.github.wxxsfxyzm.hyperspectrum.config.SpectrumPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +128,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 preferences = loaded.preferences
                 confirmedEnabled = loaded.enabled
                 confirmedOptions[SpectrumPreferences.COLOR_SCHEME] = loaded.colorScheme
+                publishColorScheme(loaded.colorScheme)
                 confirmedOptions[SpectrumPreferences.STOP_WHEN_MUTED] = loaded.stopWhenMuted
                 confirmedOptions[SpectrumPreferences.COMPATIBILITY_MODE] = loaded.compatibilityMode
                 state = SettingsState(
@@ -230,7 +236,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             is String -> editor.putString(key, value)
             else -> error("Unsupported setting")
         }
-        return editor.commit()
+        val committed = editor.commit()
+        if (committed && key == SpectrumPreferences.COLOR_SCHEME) publishColorScheme(value as String)
+        return committed
+    }
+
+    private fun publishColorScheme(scheme: String) {
+        if (!BuildConfig.NATIVE_CAPTURE) return
+        val intent = Intent(SpectrumPreferences.COLOR_SCHEME_ACTION)
+            .setPackage("com.android.systemui")
+            .putExtra(SpectrumPreferences.COLOR_SCHEME, scheme)
+            .putExtra(SpectrumPreferences.COLOR_SCHEME_SEQUENCE, SystemClock.elapsedRealtimeNanos())
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+        try {
+            getApplication<Application>().sendBroadcast(intent, null, options)
+        } catch (failure: RuntimeException) {
+            Log.w("IslandSpectrumProbe", "Color scheme delivery failed", failure)
+        }
     }
 
     private fun restoreOption(prefs: SharedPreferences, key: String, value: Any) {

@@ -50,16 +50,15 @@ import io.github.wxxsfxyzm.hyperspectrum.R
 import io.github.wxxsfxyzm.hyperspectrum.config.SpectrumPreferences
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassStyles
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
@@ -68,13 +67,18 @@ import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
+
+private val colorSchemes = buildMap {
+    if (BuildConfig.NATIVE_CAPTURE) put(SpectrumPreferences.MACOS, R.string.color_macos)
+    put(SpectrumPreferences.ORIGINAL, R.string.color_original)
+}
 
 @Composable
 internal fun SettingsScreen(
@@ -107,7 +111,7 @@ internal fun SettingsScreen(
                 largeTitle = stringResource(R.string.settings_title),
                 isContentScrolled = contentScrolled,
                 backdrop = if (isRuntimeShaderSupported()) backdrop else null,
-                style = if (dark) GlassStyles.CommonMediumRegularDark else GlassStyles.CommonMediumRegularLowLight,
+                style = GlassDefaults.style(isDark = dark),
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -162,15 +166,9 @@ internal fun SettingsScreen(
                             )
                             GlassDropdownRow(
                                 title = stringResource(R.string.color_scheme),
-                                value = stringResource(
-                                    if (BuildConfig.NATIVE_CAPTURE) R.string.color_macos else when (state.colorScheme) {
-                                        SpectrumPreferences.ORIGINAL -> R.string.color_original
-                                        SpectrumPreferences.HYPEROS -> R.string.color_hyperos
-                                        else -> R.string.color_ios
-                                    },
-                                ),
+                                value = stringResource(colorSchemes.getValue(state.colorScheme)),
                                 anchor = colorAnchor,
-                                enabled = optionsEnabled && !BuildConfig.NATIVE_CAPTURE,
+                                enabled = optionsEnabled,
                                 onClick = { colorMenu = true },
                                 onBounds = { colorBounds = it },
                             )
@@ -216,18 +214,14 @@ internal fun SettingsScreen(
             }
             // The popup must be outside the layer it samples to avoid a render-node cycle.
             GlassDropdownPopup(
-                show = colorMenu && optionsEnabled && !BuildConfig.NATIVE_CAPTURE,
+                show = colorMenu && optionsEnabled,
                 onDismissRequest = { colorMenu = false },
                 anchorBounds = colorBounds,
                 anchor = colorAnchor,
                 backdrop = backdrop,
                 visuals = GlassPopupDefaults.visuals(),
             ) {
-                listOf(
-                    SpectrumPreferences.ORIGINAL to R.string.color_original,
-                    SpectrumPreferences.HYPEROS to R.string.color_hyperos,
-                    SpectrumPreferences.IOS to R.string.color_ios,
-                ).forEach { (value, label) ->
+                colorSchemes.forEach { (value, label) ->
                     GlassPopupItem(
                         text = stringResource(label),
                         selected = state.colorScheme == value,
@@ -265,9 +259,7 @@ private fun ModuleStatusCard(
     // Builds without ZN support always run Visualizer; there it is the normal mode, not a fallback.
     val mode = if (BuildConfig.NATIVE_CAPTURE) state.captureMode else SpectrumPreferences.MODE_VISUALIZER
     val nativeMode = mode == SpectrumPreferences.MODE_NATIVE
-    val ready = frameworkReady && (!BuildConfig.NATIVE_CAPTURE || nativeMode)
     val warning = state.loading || (state.connected && !state.systemUiInScope && state.error == null)
-            || (frameworkReady && BuildConfig.NATIVE_CAPTURE && !nativeMode)
     val dark = isSystemInDarkTheme()
     val title = stringResource(
         when {
@@ -292,9 +284,9 @@ private fun ModuleStatusCard(
         )
     }
     val cardColor = when {
-        ready && MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.secondaryContainer
-        ready && dark -> Color(0xFF1A3825)
-        ready -> Color(0xFFDFFAE4)
+        frameworkReady && MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.secondaryContainer
+        frameworkReady && dark -> Color(0xFF1A3825)
+        frameworkReady -> Color(0xFFDFFAE4)
         warning && dark -> Color(0xFF3D3215)
         warning -> Color(0xFFFFF3CD)
         MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.secondaryContainer
@@ -302,8 +294,8 @@ private fun ModuleStatusCard(
         else -> Color(0xFFFFE4E1)
     }
     val iconTint = when {
-        ready && MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.primary.copy(alpha = 0.8f)
-        ready -> Color(0xFF36D167)
+        frameworkReady && MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.primary.copy(alpha = 0.8f)
+        frameworkReady -> Color(0xFF36D167)
         warning && dark -> Color(0xFFFFC107)
         warning -> Color(0xFFFFB300)
         MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.primary.copy(alpha = 0.8f)
@@ -333,7 +325,7 @@ private fun ModuleStatusCard(
                     Icon(
                         modifier = Modifier.size(110.dp),
                         imageVector = when {
-                            ready -> Icons.Rounded.CheckCircleOutline
+                            frameworkReady -> Icons.Rounded.CheckCircleOutline
                             warning -> Icons.Rounded.WarningAmber
                             else -> Icons.Rounded.ErrorOutline
                         },
@@ -395,14 +387,12 @@ private fun GlassDropdownRow(
         Row(Modifier.glassPopupAnchorValue(anchor), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = value,
+                modifier = Modifier.padding(end = 8.dp),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
-            Icon(
-                imageVector = MiuixIcons.Basic.ArrowUpDown,
-                contentDescription = null,
-                modifier = Modifier.padding(start = 8.dp).size(14.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            DropdownArrowEndAction(
+                actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )
         }
     }

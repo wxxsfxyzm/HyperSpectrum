@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 libxposed = "102.0.0"
 junit = "4.13.2"
 kotlin = "2.4.21"
 activity = "1.13.0"
-lifecycle = "2.11.0"
-compose = "1.12.2"
+lifecycle = "2.11.1"
+compose = "1.13.0"
 coroutines = "1.11.0"
 # Keep the remote version when enabling the local composite build.
-miuix = "0.9.4-45645854-SNAPSHOT"
+miuix = "0.9.5-rc03"
 material-icons = "1.7.8"
 
 [libraries]

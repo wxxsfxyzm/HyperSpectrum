@@ -45,7 +45,7 @@ include(":app")
 // }
 // includeBuild(localMiuix) {
 //     dependencySubstitution {
-//         listOf("core", "ui", "shader", "blur", "preference", "icons", "squircle", "glass", "glass-icons")
+//         listOf("core", "ui", "material", "blur", "preference", "icons-symbol", "squircle", "glass", "nav")
 //             .forEach { component ->
 //                 substitute(module("top.yukonga.miuix.kmp:miuix-$component-android"))
 //                     .using(project(":miuix-$component"))

@@ -6,6 +6,7 @@ package io.github.wxxsfxyzm.hyperspectrum.render;
 import io.github.wxxsfxyzm.hyperspectrum.BuildConfig;
 import io.github.wxxsfxyzm.hyperspectrum.audio.CaptureProbe;
 import io.github.wxxsfxyzm.hyperspectrum.audio.SpectrumDsp;
+import io.github.wxxsfxyzm.hyperspectrum.config.SpectrumPreferences;
 
 import android.content.Context;
 import android.graphics.BlendMode;
@@ -53,7 +54,7 @@ final class SpectrumView extends View {
     private final int[] fromColors = colors.clone(), targetColors = colors.clone();
     private final Bitmap colorBitmap = Bitmap.createBitmap(fieldSize, fieldSize, Bitmap.Config.ARGB_8888);
     private Shader colorShader;
-    private boolean originalColors;
+    private String colorScheme = SpectrumPreferences.DEFAULT_COLOR_SCHEME;
     private final Matrix originalBounds = new Matrix();
     private final Matrix colorBounds = new Matrix();
     private boolean paletteDirty = true;
@@ -137,11 +138,14 @@ final class SpectrumView extends View {
                 + " view=" + System.identityHashCode(this), null);
     }
 
-    void colors(int[] field, boolean original) {
+    void colors(int[] field, String scheme) {
         if (field.length != colors.length) throw new IllegalArgumentException("Invalid color field");
-        if (originalColors == original && Arrays.equals(field, targetColors)) return;
+        if (colorScheme.equals(scheme) && Arrays.equals(field, targetColors)) return;
         palette(SystemClock.uptimeMillis());
-        originalColors = original;
+        if (!colorScheme.equals(scheme)) drew = false;
+        if (SpectrumPreferences.MACOS.equals(colorScheme) && !SpectrumPreferences.MACOS.equals(scheme))
+            artworkNode.discardDisplayList();
+        colorScheme = scheme;
         System.arraycopy(colors, 0, fromColors, 0, colors.length);
         System.arraycopy(field, 0, targetColors, 0, colors.length);
         paletteDirty = true;
@@ -288,7 +292,7 @@ final class SpectrumView extends View {
             changed |= color != colors[i]; colors[i] = color;
         }
         if (changed) {
-            if (originalColors) {
+            if (SpectrumPreferences.ORIGINAL.equals(colorScheme)) {
                 // Stock musicWave moves its two-stop vertical gradient with each bar's height.
                 // Use the host's ARGB endpoints directly: no gray veil, saturation or alpha changes.
                 colorShader = new LinearGradient(0, 0, 0, 1, colors[0], colors[colors.length - 1], Shader.TileMode.CLAMP);
@@ -302,7 +306,7 @@ final class SpectrumView extends View {
                 colorShader.setLocalMatrix(colorBounds);
             }
             paint.setShader(colorShader);
-            if (BuildConfig.NATIVE_CAPTURE) recordArtwork();
+            if (SpectrumPreferences.MACOS.equals(colorScheme)) recordArtwork();
         }
         paletteDirty = false;
         if (t >= 1) colorStart = 0;
@@ -317,9 +321,9 @@ final class SpectrumView extends View {
         // A shorter bar clips this field; its current height never stretches the colors.
         colorBounds.setScale(width / fieldSize, height / fieldSize);
         colorBounds.postTranslate((w - width) * 0.5f, (h - height) * 0.5f);
-        if (colorShader != null && !originalColors) colorShader.setLocalMatrix(colorBounds);
+        if (colorShader != null && !SpectrumPreferences.ORIGINAL.equals(colorScheme)) colorShader.setLocalMatrix(colorBounds);
         if (motion instanceof AppleSpectrumMotion apple) apple.geometry(width, height);
-        if (BuildConfig.NATIVE_CAPTURE) recordArtwork();
+        if (SpectrumPreferences.MACOS.equals(colorScheme)) recordArtwork();
         super.onSizeChanged(w, h, oldW, oldH);
     }
 
@@ -334,6 +338,15 @@ final class SpectrumView extends View {
         // blurring; the shader clamps, so the surrounding margin adds no black.
         recording.drawRect(0, 0, getWidth(), getHeight(), paint);
         artworkNode.endRecording();
+    }
+
+    private void drawBar(Canvas canvas, float left, float top, float width, float height, float radius) {
+        if (SpectrumPreferences.ORIGINAL.equals(colorScheme) && colorShader != null) {
+            originalBounds.setScale(1, height);
+            originalBounds.postTranslate(0, top);
+            colorShader.setLocalMatrix(originalBounds);
+        }
+        canvas.drawRoundRect(left, top, left + width, top + height, radius, radius, paint);
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -354,6 +367,7 @@ final class SpectrumView extends View {
         float minHeight = Math.min(bar, 1.8f * density);
         float maxHeight = BuildConfig.NATIVE_CAPTURE ? width : Math.max(minHeight, getHeight());
         float left = (getWidth() - width) * 0.5f;
+        boolean macArtwork = SpectrumPreferences.MACOS.equals(colorScheme);
         for (int index = 0; index < motion.heights.length; index++) {
             float level = motion.heights[index];
             if (BuildConfig.NATIVE_CAPTURE) {
@@ -363,21 +377,20 @@ final class SpectrumView extends View {
                 float height = ((AppleSpectrumMotion) motion).barHeight(index, width);
                 float y = (getHeight() - height) / 2;
                 float radius = AppleWaveform.radius(bar);
-                int at = index * 5;
-                bars[at] = left; bars[at + 1] = y; bars[at + 2] = left + bar; bars[at + 3] = y + height; bars[at + 4] = radius;
+                if (macArtwork) {
+                    int at = index * 5;
+                    bars[at] = left; bars[at + 1] = y; bars[at + 2] = left + bar; bars[at + 3] = y + height; bars[at + 4] = radius;
+                } else {
+                    drawBar(canvas, left, y, bar, height, radius);
+                }
                 continue;
             }
             float height = minHeight + (maxHeight - minHeight) * level;
             float y = (getHeight() - height) * 0.5f;
-            if (originalColors && colorShader != null) {
-                originalBounds.setScale(1, height);
-                originalBounds.postTranslate(0, y);
-                colorShader.setLocalMatrix(originalBounds);
-            }
-            canvas.drawRoundRect(left, y, left + bar, y + height, bar * 0.5f, bar * 0.5f, paint);
+            drawBar(canvas, left, y, bar, height, bar * 0.5f);
             left += bar + gap;
         }
-        if (BuildConfig.NATIVE_CAPTURE) {
+        if (macArtwork) {
             if (canvas.isHardwareAccelerated()) {
                 int saved = canvas.saveLayer(0, 0, getWidth(), getHeight(), null);
                 for (int at = 0; at < bars.length; at += 5) {
@@ -411,7 +424,8 @@ final class SpectrumView extends View {
                     + " width=" + getWidth() + " height=" + getHeight()
                     + (BuildConfig.NATIVE_CAPTURE ? " contentWidth=" + width + " contentHeight=" + width + " layout=compact_fit" : "")
                     + " maxBarHeight=" + maxHeight + " renderer=" + (BuildConfig.NATIVE_CAPTURE ? "mac_waveform" : "legacy")
-                    + " colorMapping=full_spectrum", null);
+                    + " colorScheme=" + colorScheme
+                    + " colorMapping=" + (SpectrumPreferences.ORIGINAL.equals(colorScheme) ? "per_bar" : "full_spectrum"), null);
         }
         if (!motion.isPlaying() && !moving && !pauseSettled) {
             pauseSettled = true;

@@ -18,6 +18,8 @@ import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
 import android.media.session.MediaSession;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.util.Log;
 
@@ -37,6 +39,7 @@ import io.github.libxposed.api.XposedModuleInterface;
 /** Preserve host calls/results; keep six bars continuous across musicWave/musicPause. */
 public final class SpectrumModule extends XposedModule {
     private static final String TAG = "IslandSpectrumProbe";
+    private static final String MODULE_PACKAGE = "io.github.wxxsfxyzm.hyperspectrum";
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String CONTROLLER = "com.android.systemui.statusbar.notification.mediaisland.MiuiIslandMediaControllerImpl";
     private static final String MEDIA = "com.android.systemui.media.controls.shared.model.MediaData";
@@ -50,23 +53,29 @@ public final class SpectrumModule extends XposedModule {
     private Object lastController;
     private Object lastMedia;
     private SharedPreferences preferences;
+    private String confirmedColorScheme;
+    private long colorSchemeSequence;
     private volatile Context systemUiContext;
     private volatile String lastMode;
-    private volatile boolean statusQueryRegistered;
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable registerStatusAtStartup = this::registerStatusFromApplication;
     private final BroadcastReceiver statusQuery = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (!SpectrumPreferences.STATUS_QUERY_ACTION.equals(intent.getAction())) return;
+            if (retired) return;
             try {
-                int appUid = context.getPackageManager().getApplicationInfo(
-                        "io.github.wxxsfxyzm.hyperspectrum", 0).uid;
+                int appUid = context.getPackageManager().getApplicationInfo(MODULE_PACKAGE, 0).uid;
                 int sender = getSentFromUid();
-                String senderPackage = getSentFromPackage();
-                long nonce = intent.getLongExtra(SpectrumPreferences.STATUS_NONCE, 0L);
-                if (sender != appUid || !"io.github.wxxsfxyzm.hyperspectrum".equals(senderPackage) || nonce == 0L) {
-                    report("capture_mode_query_rejected sender=" + sender + " expected=" + appUid, null);
+                if (sender != appUid || !MODULE_PACKAGE.equals(getSentFromPackage())) {
+                    report("settings_signal_rejected sender=" + sender + " expected=" + appUid, null);
                     return;
                 }
-                sendModeReply(context, nonce, currentMode());
+                if (SpectrumPreferences.COLOR_SCHEME_ACTION.equals(intent.getAction())) {
+                    applyConfirmedColorScheme(intent.getStringExtra(SpectrumPreferences.COLOR_SCHEME),
+                            intent.getLongExtra(SpectrumPreferences.COLOR_SCHEME_SEQUENCE, 0L));
+                } else if (SpectrumPreferences.STATUS_QUERY_ACTION.equals(intent.getAction())) {
+                    long nonce = intent.getLongExtra(SpectrumPreferences.STATUS_NONCE, 0L);
+                    if (nonce != 0L) sendModeReply(context, nonce, currentMode());
+                }
             } catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
         }
     };
@@ -78,11 +87,23 @@ public final class SpectrumModule extends XposedModule {
             readPreferences();
     };
 
+    private synchronized void applyConfirmedColorScheme(String scheme, long sequence) {
+        if (retired || sequence <= colorSchemeSequence || scheme == null
+                || !scheme.equals(SpectrumPreferences.colorScheme(scheme))) return;
+        colorSchemeSequence = sequence;
+        if (scheme.equals(confirmedColorScheme)) return;
+        confirmedColorScheme = scheme;
+        if (ui != null) ui.colorScheme(scheme);
+        report("spectrum_color_scheme_applied scheme=" + scheme, null);
+    }
+
     private synchronized void readPreferences() {
         if (retired || preferences == null) return;
         try {
             enabled = preferences.getBoolean(SpectrumPreferences.ENABLED, SpectrumPreferences.DEFAULT_ENABLED);
-            String scheme = SpectrumPreferences.colorScheme(preferences.getString(SpectrumPreferences.COLOR_SCHEME, SpectrumPreferences.DEFAULT_COLOR_SCHEME));
+            // A hot-reloaded framework preference snapshot may lag behind the settings app's committed value.
+            String scheme = confirmedColorScheme != null ? confirmedColorScheme : SpectrumPreferences.colorScheme(
+                    preferences.getString(SpectrumPreferences.COLOR_SCHEME, SpectrumPreferences.DEFAULT_COLOR_SCHEME));
             boolean stopWhenMuted = preferences.getBoolean(SpectrumPreferences.STOP_WHEN_MUTED, SpectrumPreferences.DEFAULT_STOP_WHEN_MUTED);
             boolean compatibility = preferences.getBoolean(SpectrumPreferences.COMPATIBILITY_MODE,
                     SpectrumPreferences.DEFAULT_COMPATIBILITY_MODE);
@@ -126,7 +147,7 @@ public final class SpectrumModule extends XposedModule {
         Context context = systemUiContext;
         if (context == null || mode.equals(lastMode)) return;
         Intent intent = new Intent(SpectrumPreferences.STATUS_ACTION)
-                .setPackage("io.github.wxxsfxyzm.hyperspectrum")
+                .setPackage(MODULE_PACKAGE)
                 .putExtra(SpectrumPreferences.CAPTURE_MODE, mode);
         context.sendBroadcast(intent);
         lastMode = mode;
@@ -135,7 +156,7 @@ public final class SpectrumModule extends XposedModule {
 
     private void sendModeReply(Context context, long nonce, String mode) {
         Intent reply = new Intent(SpectrumPreferences.STATUS_ACTION)
-                .setPackage("io.github.wxxsfxyzm.hyperspectrum")
+                .setPackage(MODULE_PACKAGE)
                 .putExtra(SpectrumPreferences.STATUS_NONCE, nonce)
                 .putExtra(SpectrumPreferences.CAPTURE_MODE, mode);
         Bundle options = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
@@ -143,19 +164,43 @@ public final class SpectrumModule extends XposedModule {
         report("capture_mode_query answered=" + mode, null);
     }
 
+    private synchronized void registerStatusFromApplication() {
+        if (retired || systemUiContext != null) return;
+        try {
+            // onPackageReady runs before Application creation. The main-looper post runs after binding.
+            Object application = Class.forName("android.app.ActivityThread")
+                    .getDeclaredMethod("currentApplication").invoke(null);
+            if (application instanceof Context context) registerStatusQuery(context);
+            else report("capture_mode_application_unavailable", null);
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            report("capture_mode_application_unavailable", failure);
+        }
+    }
+
     private void registerStatusQuery(Context context) {
-        if (statusQueryRegistered) return;
-        IntentFilter filter = new IntentFilter(SpectrumPreferences.STATUS_QUERY_ACTION);
-        context.registerReceiver(statusQuery, filter, Context.RECEIVER_EXPORTED);
-        statusQueryRegistered = true;
+        if (!BuildConfig.NATIVE_CAPTURE || systemUiContext != null || context == null) return;
+        try {
+            IntentFilter filter = new IntentFilter(SpectrumPreferences.STATUS_QUERY_ACTION);
+            filter.addAction(SpectrumPreferences.COLOR_SCHEME_ACTION);
+            context.registerReceiver(statusQuery, filter, Context.RECEIVER_EXPORTED);
+            systemUiContext = context;
+            report("capture_mode_query_ready", null);
+            publishMode(currentMode());
+        } catch (RuntimeException failure) {
+            report("capture_mode_registration_failed", failure);
+        }
+    }
+
+    private void scheduleStatusRegistration() {
+        if (BuildConfig.NATIVE_CAPTURE) statusHandler.post(registerStatusAtStartup);
     }
 
     private void unregisterStatusQuery() {
+        statusHandler.removeCallbacks(registerStatusAtStartup);
         Context context = systemUiContext;
-        if (!statusQueryRegistered || context == null) return;
+        if (context == null) return;
         try { context.unregisterReceiver(statusQuery); }
         catch (IllegalArgumentException ignored) { }
-        statusQueryRegistered = false;
         systemUiContext = null;
         lastMode = null;
     }
@@ -190,6 +235,10 @@ public final class SpectrumModule extends XposedModule {
         if (SYSTEM_UI.equals(param.getPackageName())) {
             ensureProbe(); install(param.getDefaultClassLoader());
         }
+    }
+
+    @Override public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        if (param.isFirstPackage() && SYSTEM_UI.equals(param.getPackageName())) scheduleStatusRegistration();
     }
 
     private synchronized void install(ClassLoader loader) {
@@ -335,9 +384,7 @@ public final class SpectrumModule extends XposedModule {
         if (controller == null || media == null) return;
         ensureProbe();
         Context context = (Context) field(controller, "context");
-        systemUiContext = context.getApplicationContext();
-        registerStatusQuery(systemUiContext);
-        if (BuildConfig.NATIVE_CAPTURE && ui != null) publishMode(ui.captureMode());
+        if (BuildConfig.NATIVE_CAPTURE) registerStatusQuery(context.getApplicationContext());
         String key = (String) field(media, "notificationKey");
         Boolean playing = (Boolean) field(media, "isPlaying");
         Object device = field(controller, "castDeviceType");
@@ -384,7 +431,7 @@ public final class SpectrumModule extends XposedModule {
         Object[][] holders = oldUi == null ? new Object[0][] : oldUi.prepareReload();
         if (holders == null) {
             // Rejecting keeps this generation running: undo the early retirement.
-            synchronized (this) { retired = false; ensureProbe(); }
+            synchronized (this) { retired = false; ensureProbe(); scheduleStatusRegistration(); }
             report("hot_reload_deferred reason=main_cleanup", null);
             return false;
         }
@@ -428,6 +475,7 @@ public final class SpectrumModule extends XposedModule {
         }
         if (!systemUi) return;
         ensureProbe();
+        scheduleStatusRegistration();
         for (ClassLoader loader : loaders.toArray(new ClassLoader[0])) install(loader);
         try { observe(lastController, lastMedia, true); }
         catch (ReflectiveOperationException | RuntimeException failure) { report("restore_media_failed", failure); }

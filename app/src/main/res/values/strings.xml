@@ -13,8 +13,6 @@
     <string name="save_error">Could not save. Your previous setting is kept.</string>
     <string name="spectrum_title">Music island</string>
     <string name="color_scheme">Color scheme</string>
-    <string name="color_hyperos">Optimized original</string>
-    <string name="color_ios">iOS</string>
     <string name="color_macos">macOS artwork colors</string>
     <string name="color_original">Original</string>
     <string name="mode_native">Mode: ZN sampling</string>
