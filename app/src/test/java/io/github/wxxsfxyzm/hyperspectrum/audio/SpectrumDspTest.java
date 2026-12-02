@@ -170,4 +170,23 @@ public class SpectrumDspTest {
         assertEquals(0.347212375, SpectrumDsp.nativeResponse(0, sum), 0.000001);
         assertTrue(SpectrumDsp.nativeResponse(5, sum) < SpectrumDsp.nativeResponse(0, sum));
     }
+    @Test public void fiveBarTableSumsTheFirstTwoSixBarBandsAndUsesFiveBarAttenuation() {
+        float[] six = {0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f};
+        float[] levels = SpectrumDsp.nativeLevels(six);
+        assertEquals(SpectrumDsp.FRAME_LEVELS, levels.length);
+        for (int i = 0; i < 6; i++) assertEquals(SpectrumDsp.nativeResponse(i, six[i]), levels[i], 0);
+        assertEquals(SpectrumDsp.nativeResponse(0, 0.5, 0.15), levels[6], 0.000001);
+        for (int i = 1; i < 5; i++) assertEquals(SpectrumDsp.nativeResponse(i, six[i + 1], 0.15), levels[6 + i], 0);
+        // fiveBars: x = (0.6 * sum)^0.4 * (1 - 0.15 * i)
+        double sum = Math.pow(0.5, 1 / 0.4000000059604645) / 0.6;
+        assertTrue(SpectrumDsp.nativeResponse(4, sum, 0.15) < SpectrumDsp.nativeResponse(4, sum));
+        for (int i = 0; i < 5; i++) assertEquals(levels[6 + i], SpectrumDsp.level(levels, 5, i), 0);
+        for (int i = 0; i < 6; i++) assertEquals(levels[i], SpectrumDsp.level(levels, 6, i), 0);
+    }
+    @Test public void sixLevelFramesDeriveFiveBarsWithoutReadingPastTheArray() {
+        float[] six = {0.1f, 0.9f, 0.3f, 0.4f, 0.5f, 0.6f};
+        assertEquals(0.9f, SpectrumDsp.level(six, 5, 0), 0);
+        for (int i = 1; i < 5; i++) assertEquals(six[i + 1], SpectrumDsp.level(six, 5, i), 0);
+        for (int i = 0; i < 5; i++) assertEquals(0, SpectrumDsp.level(new float[6], 5, i), 0);
+    }
 }

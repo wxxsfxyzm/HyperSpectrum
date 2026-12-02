@@ -111,6 +111,16 @@ final class SpectrumView extends View {
 
     boolean wantsAudio() { return subscribed && motion.isPlaying(); }
 
+    int barCount() { return motion instanceof AppleSpectrumMotion apple ? apple.bars() : motion.heights.length; }
+
+    /** Five bars outside the main island position (MediaCoreUI fiveBars); native renderer only. */
+    void barCount(int count) {
+        if (!(motion instanceof AppleSpectrumMotion apple) || !apple.bars(count)) return;
+        apple.geometry(AppleWaveform.compactExtent(getWidth(), getHeight()), AppleWaveform.compactExtent(getWidth(), getHeight()));
+        reporter.report("spectrum_bars count=" + count + " view=" + System.identityHashCode(this), null);
+        invalidate();
+    }
+
     void inheritPresentation(SpectrumView source) {
         if (motion instanceof AppleSpectrumMotion apple && source.motion instanceof AppleSpectrumMotion other
                 && motion.isPlaying() && other.isPlaying()) {
@@ -368,12 +378,13 @@ final class SpectrumView extends View {
         float maxHeight = BuildConfig.NATIVE_CAPTURE ? width : Math.max(minHeight, getHeight());
         float left = (getWidth() - width) * 0.5f;
         boolean macArtwork = SpectrumPreferences.MACOS.equals(colorScheme);
-        for (int index = 0; index < motion.heights.length; index++) {
+        int count = barCount();
+        for (int index = 0; index < count; index++) {
             float level = motion.heights[index];
             if (BuildConfig.NATIVE_CAPTURE) {
-                float base = AppleWaveform.baseWidth(width);
+                float base = AppleWaveform.baseWidth(width, count);
                 bar = AppleWaveform.width(base, level);
-                left = (getWidth() - width) / 2 + AppleWaveform.left(width, index, bar);
+                left = (getWidth() - width) / 2 + AppleWaveform.left(width, index, bar, count);
                 float height = ((AppleSpectrumMotion) motion).barHeight(index, width);
                 float y = (getHeight() - height) / 2;
                 float radius = AppleWaveform.radius(bar);
@@ -393,7 +404,7 @@ final class SpectrumView extends View {
         if (macArtwork) {
             if (canvas.isHardwareAccelerated()) {
                 int saved = canvas.saveLayer(0, 0, getWidth(), getHeight(), null);
-                for (int at = 0; at < bars.length; at += 5) {
+                for (int at = 0; at < count * 5; at += 5) {
                     canvas.drawRoundRect(bars[at], bars[at + 1], bars[at + 2], bars[at + 3], bars[at + 4], bars[at + 4], barPaint);
                 }
                 canvas.saveLayer(0, 0, getWidth(), getHeight(), artworkPaint);
@@ -409,7 +420,7 @@ final class SpectrumView extends View {
                 canvas.restoreToCount(saved);
             } else {
                 barMask.reset();
-                for (int at = 0; at < bars.length; at += 5) {
+                for (int at = 0; at < count * 5; at += 5) {
                     barMask.addRoundRect(bars[at], bars[at + 1], bars[at + 2], bars[at + 3], bars[at + 4], bars[at + 4], Path.Direction.CW);
                 }
                 int saved = canvas.save();

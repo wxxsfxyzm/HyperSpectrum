@@ -233,8 +233,7 @@ final class NativeSpectrum implements SpectrumCapture {
                 }
                 if (f.sequence() <= previousFrame) continue;
                 previousFrame = f.sequence();
-                float[] levels = new float[6];
-                for (int i = 0; i < 6; i++) levels[i] = SpectrumDsp.nativeResponse(i, f.bands()[i]);
+                float[] levels = SpectrumDsp.nativeLevels(f.bands());
                 publish(levels, time, true, f.generation());
                 lastSignal = time; signalHealthy = true;
                 windowFrames++;

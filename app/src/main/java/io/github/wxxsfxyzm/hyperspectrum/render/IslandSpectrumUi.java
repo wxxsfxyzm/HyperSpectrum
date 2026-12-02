@@ -3,6 +3,7 @@
 
 package io.github.wxxsfxyzm.hyperspectrum.render;
 
+import io.github.wxxsfxyzm.hyperspectrum.audio.SpectrumDsp;
 import io.github.wxxsfxyzm.hyperspectrum.BuildConfig;
 import io.github.wxxsfxyzm.hyperspectrum.audio.CaptureProbe;
 import io.github.wxxsfxyzm.hyperspectrum.audio.MediaRoute;
@@ -207,13 +208,15 @@ public final class IslandSpectrumUi {
                 slot = new Slot(holder, view, false);
                 slots.put(holder, slot);
                 reporter.report("spectrum_view_install holder=" + System.identityHashCode(holder)
-                        + " slots=" + slots.size() + " source=" + (wiredIcon ? "wired_device" : "waveform"), null);
+                        + " slots=" + slots.size() + " source=" + (wiredIcon ? "wired_device" : "waveform")
+                        + " module=" + moduleName(holder), null);
             } else if (slot.view.bindOriginal(original, !wiredIcon)) {
                 // Pause switches the host back to Lottie. Preserve the same
                 // spectrum view, presentation heights and artwork throughout.
                 slot.view.setLayoutParams(new FrameLayout.LayoutParams((FrameLayout.LayoutParams) original.getLayoutParams()));
             }
             if (event.equals("onShow")) slot.shown = true;
+            slot.view.barCount(barsFor(holder, container));
             slot.view.playing(MediaIcon.playing(pic, route, playing));
             slot.view.allow(enabled && slot.shown);
             slot.view.suppressOriginal(); // Also catches the end of asynchronous Lottie composition.
@@ -331,6 +334,7 @@ public final class IslandSpectrumUi {
             } else if (slot.view.bindOriginal(original, false)) {
                 slot.view.setLayoutParams(new FrameLayout.LayoutParams((FrameLayout.LayoutParams) original.getLayoutParams()));
             }
+            slot.view.barCount(barsFor(null, container));
             slot.view.playing(playing);
             slot.view.allow(enabled);
             slot.view.suppressOriginal(); // The foreign module may show its own Lottie again.
@@ -394,6 +398,50 @@ public final class IslandSpectrumUi {
         if (slot.view.getParent() instanceof FrameLayout parent) parent.removeView(slot.view);
         reporter.report("spectrum_view_remove holder=" + System.identityHashCode(holder)
                 + " slots=" + slots.size(), null);
+    }
+
+    // Main-island waveforms use moduleImageText_*; the secondary island binds modulePicSmallIsland.
+    private static final String SMALL_ISLAND_MODULE = "modulePicSmallIsland";
+    private static final String BASE_CONTENT_VIEW = "miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView";
+
+    /**
+     * Six bars in the main island position, five (MediaCoreUI fiveBars) anywhere else, for
+     * example when another module places the waveform in the secondary (small) island.
+     */
+    private int barsFor(Object holder, View container) {
+        try {
+            if (holder != null) {
+                Object module = holder.getClass().getMethod("getModule").invoke(holder);
+                if (SMALL_ISLAND_MODULE.equals(module)) return SpectrumDsp.FIVE_BARS;
+            }
+            return inSmallIsland(container) ? SpectrumDsp.FIVE_BARS : SpectrumDsp.BARS;
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            reporter.report("spectrum_bars_unknown", failure);
+            return SpectrumDsp.BARS;
+        }
+    }
+
+    private static String moduleName(Object holder) {
+        try { return String.valueOf(holder.getClass().getMethod("getModule").invoke(holder)); }
+        catch (ReflectiveOperationException | RuntimeException failure) { return "unknown"; }
+    }
+
+    /** True when an ancestor is a content view's small-island container. */
+    static boolean inSmallIsland(View view) throws ReflectiveOperationException {
+        for (android.view.ViewParent parent = view.getParent(); parent instanceof View p; parent = p.getParent()) {
+            if (isBaseContentView(p.getClass())) {
+                Object small = p.getClass().getMethod("getSmallIslandView").invoke(p);
+                for (View v = view; v != null && v != p; v = v.getParent() instanceof View up ? up : null)
+                    if (v == small) return true;
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBaseContentView(Class<?> type) {
+        for (; type != null; type = type.getSuperclass()) if (BASE_CONTENT_VIEW.equals(type.getName())) return true;
+        return false;
     }
 
     static Object field(Object object, String name) throws ReflectiveOperationException {

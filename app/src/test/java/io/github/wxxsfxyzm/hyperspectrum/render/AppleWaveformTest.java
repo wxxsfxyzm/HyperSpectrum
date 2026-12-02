@@ -142,4 +142,31 @@ public class AppleWaveformTest {
         m.frame(new float[]{1, 0, 0, 0, 0, 0}); m.advance(40);
         assertEquals(5 + 27 * AppleWaveform.ease(0.5f, false), m.barHeight(0, 32), 0.00001);
     }
+    @Test public void fiveBarGeometryUsesMediaCoreUiWidthAndFourGaps() {
+        float base = AppleWaveform.baseWidth(48, 5);
+        assertEquals(6, base, 0);
+        float max = base * 1.12f, gap = (48 - 5 * max) / 4;
+        assertEquals(0, AppleWaveform.left(48, 0, max, 5), 0.00001);
+        assertEquals(48, AppleWaveform.left(48, 4, max, 5) + max, 0.00001);
+        assertEquals(max + gap, AppleWaveform.left(48, 1, max, 5), 0.00001);
+        assertEquals(AppleWaveform.baseWidth(48), AppleWaveform.baseWidth(48, 6), 0);
+        assertEquals(AppleWaveform.left(48, 3, 5, 6), AppleWaveform.left(48, 3, 5), 0);
+    }
+    @Test public void fiveBarMotionReadsTheAppendedTableAndRestartsFromTheFloor() {
+        AppleSpectrumMotion m = new AppleSpectrumMotion(); m.geometry(48, 48);
+        m.frame(new float[]{1, 1, 1, 1, 1, 1}); m.advance(80);
+        assertTrue(m.bars(5)); assertFalse(m.bars(5));
+        m.geometry(48, 48);
+        assertEquals(6, m.barHeight(0, 48), 0.00001);
+        float[] frame = new float[11];
+        frame[6] = 1; frame[10] = 0.5f;
+        m.frame(frame); m.advance(80);
+        assertEquals(48, m.barHeight(0, 48), 0.00001);
+        assertEquals(24, m.barHeight(4, 48), 0.00001);
+        assertEquals(6, m.barHeight(1, 48), 0.00001);
+        AppleSpectrumMotion six = new AppleSpectrumMotion(); six.geometry(48, 48);
+        six.frame(new float[]{1, 1, 1, 1, 1, 1}); six.advance(80);
+        m.inheritPresentation(six); // Different tables are not remapped.
+        assertEquals(48, m.barHeight(0, 48), 0.00001);
+    }
 }

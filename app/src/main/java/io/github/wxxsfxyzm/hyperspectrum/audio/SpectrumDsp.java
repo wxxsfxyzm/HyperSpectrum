@@ -8,6 +8,8 @@ import java.util.Arrays;
 /** Six measured frequency bands with an absolute, fixed response. No per-band AGC. */
 public final class SpectrumDsp {
     public static final int BARS = 6;
+    /** Native frames append the five-bar table: [six bars..., five bars...]. */
+    public static final int FIVE_BARS = 5, FRAME_LEVELS = BARS + FIVE_BARS;
     private static final double[] EDGES_HZ = {40, 180, 500, 1100, 2400, 4000, 12000};
     // Source-level bass needs headroom after software-volume recovery. These fixed weights
     // retain broad midrange without stretching sustained bass or a weak treble component.
@@ -81,9 +83,37 @@ public final class SpectrumDsp {
     double[] bandAmplitudes() { return bands; }
 
     /** Fixed response for source amplitudes delivered by the native backend. */
-    static float nativeResponse(int band, double sum) {
+    /**
+     * Level of bar {@code index} for a {@code bars} layout. Frames without the appended
+     * five-bar table (Visualizer fallback, idle zero frames) derive it from the six bars:
+     * the five-bar first band spans the first two six-bar bands.
+     */
+    public static float level(float[] levels, int bars, int index) {
+        if (bars == BARS) return index < levels.length ? levels[index] : 0;
+        if (levels.length >= FRAME_LEVELS) return levels[BARS + index];
+        if (index == 0) return levels.length < 2 ? 0 : Math.max(levels[0], levels[1]);
+        return index + 1 < levels.length ? levels[index + 1] : 0;
+    }
+
+    /**
+     * MediaCoreUI band sums for both tables. The five-bar edges (20,170,527,1500,4500,10000 Hz)
+     * are the six-bar edges without 81 Hz, and the native accumulator consumes bins
+     * continuously, so five-bar sums are exact sums of six-bar sums.
+     */
+    static float[] nativeLevels(float[] six) {
+        float[] levels = new float[FRAME_LEVELS];
+        for (int i = 0; i < BARS; i++) levels[i] = nativeResponse(i, six[i]);
+        levels[BARS] = nativeResponse(0, (double) six[0] + six[1], 0.15);
+        for (int i = 1; i < FIVE_BARS; i++) levels[BARS + i] = nativeResponse(i, six[i + 1], 0.15);
+        return levels;
+    }
+
+    static float nativeResponse(int band, double sum) { return nativeResponse(band, sum, 0.05); }
+
+    /** sixBars attenuate 0.05 per position, fiveBars 0.15 (MediaCoreUI). */
+    static float nativeResponse(int band, double sum, double positionStep) {
         if (!Double.isFinite(sum) || sum <= 0) return 0;
-        double x = Math.pow(0.6 * sum, 0.4000000059604645) * (1 - 0.05 * band);
+        double x = Math.pow(0.6 * sum, 0.4000000059604645) * (1 - positionStep * band);
         double y = x * x * (3.840823 + x * (-8.182433 + x * (7.772333 - 2.430722 * x)));
         return (float) Math.max(0, Math.min(1, y));
     }

@@ -19,14 +19,17 @@ final class AppleWaveform {
         float sigma = artworkBlur(extent);
         return sigma > 0.5f ? (sigma - 0.5f) / 0.57735f : 0;
     }
-    static float baseWidth(float width) { return width / 8 * 5 / 6; }
+    static float baseWidth(float width) { return baseWidth(width, 6); }
+    /** MediaCoreUI sizes six bars at width/8*5/6 and five bars at width/8. */
+    static float baseWidth(float width, int bars) { return bars == 5 ? width / 8 : width / 8 * 5 / 6; }
     static float width(float base, float level) { return base * (1 + 0.12f * level); }
     static float height(float base, float height, float level) { return Math.max(base, Math.min(height, height * level)); }
-    static float left(float width, int index, float currentWidth) {
-        float maxWidth = baseWidth(width) * 1.12f;
-        // Six-bar frequency table has seven boundaries. MediaCoreUI divides
+    static float left(float width, int index, float currentWidth) { return left(width, index, currentWidth, 6); }
+    static float left(float width, int index, float currentWidth, int bars) {
+        float maxWidth = baseWidth(width, bars) * 1.12f;
+        // The frequency table has bars+1 boundaries. MediaCoreUI divides
         // remaining space by boundaryCount-2 and places each bar in a max-width slot.
-        float gap = (width - 6 * maxWidth) / 5;
+        float gap = (width - bars * maxWidth) / (bars - 1);
         return index * (maxWidth + gap) + (maxWidth - currentWidth) / 2;
     }
     static float radius(float width) { return Math.round(width / 2); }
