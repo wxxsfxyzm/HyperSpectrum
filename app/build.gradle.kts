@@ -118,6 +118,11 @@ android {
 
     packaging {
         resources.merges += "META-INF/xposed/*"
+        // The LSPosed APK stays JNI-free: drop unused AndroidX native helpers.
+        jniLibs.excludes += setOf(
+            "lib/*/libandroidx.graphics.path.so",
+            "lib/*/libdatastore_shared_counter.so",
+        )
     }
 }
 
